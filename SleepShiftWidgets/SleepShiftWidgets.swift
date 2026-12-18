@@ -47,6 +47,7 @@ struct NextAlarmWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextAlarm", provider: ShiftProvider()) { entry in
             NextAlarmView(entry: entry)
+                .environment(\.colorScheme, .dark)
                 .containerBackground(for: .widget) { WidgetPalette.background }
                 .widgetURL(entry.url)
         }
