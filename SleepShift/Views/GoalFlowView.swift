@@ -28,16 +28,13 @@ struct GoalFlowView: View {
     private var isEditing: Bool { if case .edit = mode { true } else { false } }
 
     private var pages: [Page] {
-        isEditing ? [.goal, .sleep, .pace, .review]
+        isEditing ? [.usual, .goal, .sleep, .pace, .review]
                   : [.welcome, .reason, .usual, .goal, .sleep, .pace, .checkIns, .review]
     }
     private var page: Page { pages[index] }
 
     /// Where the plan starts from: the usual time when onboarding, today's step when editing.
-    private var fromMinute: Int {
-        if case .edit(let current) = mode { return current }
-        return ShiftPlan.minute(of: draft.usualWake)
-    }
+    private var fromMinute: Int { ShiftPlan.minute(of: draft.usualWake) }
 
     private func plan(_ pace: ShiftPace? = nil) -> ShiftPlan {
         let target = ShiftPlan.minute(of: draft.targetWake)
@@ -174,7 +171,12 @@ struct GoalFlowView: View {
 
     private var usualPage: some View {
         VStack(alignment: .leading, spacing: 28) {
-            heading("When do you usually wake up?", "Your real time on most days.")
+            if case .edit(let planned) = mode {
+                heading("When do you wake up these days?",
+                        "Your plan has you at \(ShiftPlan.displayDate(planned).formatted(date: .omitted, time: .shortened)). Change it if that's not true anymore.")
+            } else {
+                heading("When do you usually wake up?", "Your real time on most days.")
+            }
             wheel($draft.usualWake)
         }
     }
@@ -184,7 +186,7 @@ struct GoalFlowView: View {
         let delta = ShiftPlan(startMinute: fromMinute, targetMinute: p.targetMinute, stepMinutes: 1).delta
         return VStack(alignment: .leading, spacing: 28) {
             if case .edit = mode {
-                heading("What's your new goal?", "You're waking at \(ShiftPlan.displayDate(fromMinute).formatted(date: .omitted, time: .shortened)) right now.")
+                heading("What's your new goal?", "Starting from \(ShiftPlan.displayDate(fromMinute).formatted(date: .omitted, time: .shortened)).")
             } else {
                 heading("When do you want to wake up?", "Earlier or later both work.")
             }

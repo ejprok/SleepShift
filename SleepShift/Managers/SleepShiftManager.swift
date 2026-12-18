@@ -39,6 +39,14 @@ final class SleepShiftManager {
     var checkInRequested = false
     /// Increments whenever history changes so views can refresh derived data.
     private(set) var historyVersion = 0
+    /// IDs of SleepShift alarms iOS reports as actually scheduled (not just what we asked for).
+    private(set) var systemAlarmIDs: Set<UUID> = []
+
+    /// True when iOS confirms the next queued alarm exists.
+    var isNextAlarmConfirmed: Bool {
+        guard let next = upcoming.first else { return false }
+        return systemAlarmIDs.contains(next.id)
+    }
 
     private var modelContext: ModelContext?
     private let alarmManager = AlarmManager.shared
@@ -113,14 +121,17 @@ final class SleepShiftManager {
         activeProgram.map { $0.plan.wakeMinute(forStep: $0.currentStep) }
     }
 
-    /// Applies edited goals and preferences. A new goal or pace restarts the plan from
-    /// today's wake time, so the next alarm stays where it is and the steps continue from there.
+    /// Applies edited goals and preferences. `draft.usualWake` is the wake time to continue from
+    /// (today's step unless the user corrected it); a new goal, pace or starting time restarts
+    /// the plan from there, so the next alarm lands on that time and steps continue.
     func updateGoals(_ draft: GoalDraft) async {
         guard let program = activeProgram, let current = currentWakeMinute else { return }
         let targetChanged = ShiftPlan.minute(of: draft.targetWake) != ShiftPlan.minute(of: program.targetWakeTime)
         let paceChanged = draft.pace.rawValue != program.stepMinutes
-        if targetChanged || paceChanged {
-            let rebased = ShiftPlan.rebased(currentMinute: current, targetMinute: ShiftPlan.minute(of: draft.targetWake),
+        let nowMinute = ShiftPlan.minute(of: draft.usualWake)
+        let currentChanged = nowMinute != current
+        if targetChanged || paceChanged || currentChanged {
+            let rebased = ShiftPlan.rebased(currentMinute: nowMinute, targetMinute: ShiftPlan.minute(of: draft.targetWake),
                                             stepMinutes: draft.pace.rawValue)
             program.startWakeTime = ShiftPlan.displayDate(rebased.startMinute)
             program.targetWakeTime = draft.targetWake
@@ -265,6 +276,7 @@ final class SleepShiftManager {
         let queue = AlarmLog.queue
         upcoming = queue.filter { $0.date > now }
         pendingCheckIn = activeProgram == nil ? nil : queue.filter { $0.date <= now }.max { $0.date < $1.date }
+        systemAlarmIDs = Set(((try? alarmManager.alarms) ?? []).map(\.id))
         publishWidgetSnapshot()
     }
 
@@ -393,6 +405,42 @@ final class SleepShiftManager {
     // MARK: - Dev helpers
 
     #if DEBUG
+    /// Every alarm iOS has for SleepShift right now, for the developer menu.
+    struct SystemAlarmInfo: Identifiable {
+        let id: UUID
+        let date: Date?
+        let state: String
+        let isQueued: Bool
+    }
+
+    func systemAlarms() -> [SystemAlarmInfo] {
+        let queued = Set(AlarmLog.queue.map(\.id))
+        let alarms = (try? alarmManager.alarms) ?? []
+        return alarms.map { alarm in
+            var date: Date?
+            if case .fixed(let d) = alarm.schedule { date = d }
+            return SystemAlarmInfo(id: alarm.id, date: date, state: "\(alarm.state)", isQueued: queued.contains(alarm.id))
+        }
+        .sorted { ($0.date ?? .distantFuture) < ($1.date ?? .distantFuture) }
+    }
+
+    var authorizationDescription: String { "\(alarmManager.authorizationState)" }
+
+    /// Schedules a one-off alarm (outside the plan) to check that alarms ring on this device.
+    func scheduleTestAlarm(in seconds: TimeInterval = 30) async -> String {
+        await requestPermissions()
+        guard alarmAccess == .allowed else { return "Alarms aren't allowed: \(authorizationDescription)" }
+        let id = UUID()
+        let date = Date.now.addingTimeInterval(seconds)
+        do {
+            _ = try await alarmManager.schedule(id: id, configuration: AlarmFactory.configuration(id: id, date: date, title: "SleepShift test alarm"))
+            syncFromLog()
+            return "Test alarm set for \(date.formatted(date: .omitted, time: .standard)). Lock your phone and wait."
+        } catch {
+            return "Couldn't schedule: \(error.localizedDescription)"
+        }
+    }
+
     /// Pretends the next queued alarm just rang so the check-in flow can be tested.
     func simulateAlarmRang() {
         var queue = AlarmLog.queue

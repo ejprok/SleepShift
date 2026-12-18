@@ -15,6 +15,7 @@ struct SettingsView: View {
 
     private var goalChanged: Bool {
         ShiftPlan.minute(of: draft.targetWake) != ShiftPlan.minute(of: original.targetWake)
+            || ShiftPlan.minute(of: draft.usualWake) != ShiftPlan.minute(of: original.usualWake)
             || draft.pace != original.pace || draft.sleepHours != original.sleepHours
     }
     private var hasChanges: Bool {
@@ -98,7 +99,7 @@ struct SettingsView: View {
             Image(systemName: "sunrise.fill").font(.title2).foregroundStyle(ShiftStyle.accent).frame(width: 32)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Wake at \(draft.targetWake.formatted(date: .omitted, time: .shortened))").font(.headline)
-                Text("\(draft.pace.title) pace · \(draft.sleepHours.formatted(.number.precision(.fractionLength(0...1)))) h sleep")
+                Text("From \(draft.usualWake.formatted(date: .omitted, time: .shortened)) · \(draft.pace.title) · \(draft.sleepHours.formatted(.number.precision(.fractionLength(0...1)))) h sleep")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
@@ -111,6 +112,8 @@ struct SettingsView: View {
         guard !loaded, let program = manager.activeProgram else { return }
         loaded = true
         draft = GoalDraft(program: program)
+        // In settings, "usual" means where the plan has you today.
+        if let current = manager.currentWakeMinute { draft.usualWake = ShiftPlan.displayDate(current) }
         original = draft
     }
 }

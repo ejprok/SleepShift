@@ -124,8 +124,14 @@ struct HomeView: View {
                     .minimumScaleFactor(0.6).lineLimit(1)
                     .accessibilityLabel("Next alarm \(relativeDay(next.date)) at \(next.date.formatted(date: .omitted, time: .shortened))")
                 let bedtime = next.date.addingTimeInterval(-Double(program.plan.sleepMinutes * 60))
-                Label("Bed by \(bedtime.formatted(date: .omitted, time: .shortened))", systemImage: "moon.stars")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 16) {
+                    Label("Bed by \(bedtime.formatted(date: .omitted, time: .shortened))", systemImage: "moon.stars")
+                    if manager.isNextAlarmConfirmed {
+                        Label("Alarm set", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(ShiftStyle.accent)
+                    }
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Text("No alarm set yet").font(.title2.weight(.semibold))
             }
