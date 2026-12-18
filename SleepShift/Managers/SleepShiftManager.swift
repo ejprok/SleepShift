@@ -13,6 +13,10 @@ struct GoalDraft {
     var reason: GoalReason?
     var requiresCheckIn: Bool
     var windDownReminder: Bool
+    var maxSnoozes: Int = 2
+    var wakeCheck: Bool = true
+    var gentleSound: Bool = true
+    var useHealth: Bool = false
 }
 
 enum AlarmAccess { case unknown, allowed, denied }
@@ -87,6 +91,7 @@ final class SleepShiftManager {
         program.goalReasonRaw = result.reason?.rawValue ?? ""
         program.requiresCheckIn = result.requiresCheckIn
         program.windDownReminder = result.windDownReminder
+        program.applyAlarmPrefs(result)
         program.isActive = true
         context.insert(program)
         try? context.save()
@@ -143,6 +148,7 @@ final class SleepShiftManager {
         program.sleepHours = draft.sleepHours
         program.requiresCheckIn = draft.requiresCheckIn
         program.windDownReminder = draft.windDownReminder
+        program.applyAlarmPrefs(draft)
         try? modelContext?.save()
         await rebuildSchedule()
     }
@@ -171,6 +177,7 @@ final class SleepShiftManager {
     func rebuildSchedule() async {
         guard let program = activeProgram else { return }
         let now = Date.now
+        AlarmPrefs.update(from: program)
 
         // Keep mornings that have already rung (they may still need a check-in); drop the future.
         var queue = AlarmLog.queue
@@ -304,9 +311,24 @@ final class SleepShiftManager {
     /// A best guess based on when the alarm was stopped, to pre-select in the check-in.
     func suggestedOutcome(for morning: QueuedAlarm, now: Date = .now) -> WakeOutcome {
         let act = activity(for: morning)
-        let reference = act.stoppedAt ?? now
+        if act.recheckRang == true { return .late }
+        if let health = healthWake[morning.id], health.wentBackToSleep { return .late }
+        let reference = health(for: morning)?.wokeAt ?? act.stoppedAt ?? now
         let minutesLate = reference.timeIntervalSince(morning.date) / 60
         return minutesLate <= Double(SleepShiftManager.onTimeWindowMinutes) ? .onTime : .late
+    }
+
+    /// Apple Health's view of a morning, loaded by `loadHealth(for:)` when the user opted in.
+    private(set) var healthWake: [UUID: HealthSleep.Wake] = [:]
+
+    func health(for morning: QueuedAlarm) -> HealthSleep.Wake? { healthWake[morning.id] }
+
+    func loadHealth(for morning: QueuedAlarm) async {
+        guard activeProgram?.useHealth == true else { return }
+        let act = activity(for: morning)
+        if let wake = await HealthSleep.wake(alarm: morning.date, stoppedAt: act.stoppedAt) {
+            healthWake[morning.id] = wake
+        }
     }
 
     /// Records the check-in, moves the plan forward (or holds / eases back), and reschedules.
@@ -326,7 +348,7 @@ final class SleepShiftManager {
         case .onTime where program.completedAt != nil && !wasComplete:
             return "You did it. You're waking up at your goal time. SleepShift will keep your alarm there."
         case .onTime where program.currentStep > before:
-            return "Nice work. Tomorrow moves \(ShiftPlan.durationText(plan.stepMinutes)) \(plan.isEarlier ? "earlier" : "later"), to \(nextTime)."
+            return "Tomorrow moves \(ShiftPlan.durationText(plan.stepMinutes)) \(plan.isEarlier ? "earlier" : "later"), to \(nextTime)."
         case .onTime:
             return "Nice work. Your alarm stays at \(nextTime)."
         case .missed where program.currentStep < before:
@@ -451,6 +473,8 @@ final class SleepShiftManager {
         AlarmLog.queue = queue
         AlarmLog.recordStop(alarmID: next.id)
         syncFromLog()
+        // Ask "Still up?" after 10 seconds instead of minutes, so it can be tried right away.
+        Task { await WakeCheck.alarmStopped(next.id, askAfter: 10) }
     }
     #endif
 }

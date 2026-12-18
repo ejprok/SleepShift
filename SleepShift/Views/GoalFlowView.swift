@@ -8,7 +8,7 @@ struct GoalFlowView: View {
         case edit(currentMinute: Int)
     }
 
-    private enum Page: Hashable { case welcome, reason, usual, goal, sleep, pace, checkIns, review }
+    private enum Page: Hashable { case welcome, reason, usual, goal, sleep, pace, waking, checkIns, routine, review }
 
     let mode: Mode
     let onFinish: (GoalDraft) -> Void
@@ -17,6 +17,7 @@ struct GoalFlowView: View {
     @State private var draft: GoalDraft
     @State private var index = 0
     @State private var finishing = false
+    @Environment(\.openURL) private var openURL
 
     init(mode: Mode, draft: GoalDraft = .default, onFinish: @escaping (GoalDraft) -> Void, onCancel: (() -> Void)? = nil) {
         self.mode = mode
@@ -29,7 +30,7 @@ struct GoalFlowView: View {
 
     private var pages: [Page] {
         isEditing ? [.usual, .goal, .sleep, .pace, .review]
-                  : [.welcome, .reason, .usual, .goal, .sleep, .pace, .checkIns, .review]
+                  : [.welcome, .reason, .usual, .goal, .sleep, .pace, .waking, .checkIns, .routine, .review]
     }
     private var page: Page { pages[index] }
 
@@ -141,7 +142,9 @@ struct GoalFlowView: View {
         case .goal: goalPage
         case .sleep: sleepPage
         case .pace: pacePage
+        case .waking: wakingPage
         case .checkIns: checkInsPage
+        case .routine: routinePage
         case .review: reviewPage
         }
     }
@@ -258,28 +261,105 @@ struct GoalFlowView: View {
         }
     }
 
+    private var wakingPage: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            heading("Waking up", "A few things that make it harder to drift back to sleep.")
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Snoozes").font(.headline)
+                HStack(spacing: 8) {
+                    ForEach(0...3, id: \.self) { n in
+                        Button { draft.maxSnoozes = n } label: {
+                            Text(n == 0 ? "None" : "\(n)")
+                                .font(.body.weight(.medium))
+                                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                                .foregroundStyle(draft.maxSnoozes == n ? ShiftStyle.accent : .primary)
+                                .background(draft.maxSnoozes == n ? ShiftStyle.accent.opacity(0.15) : ShiftStyle.surface, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(draft.maxSnoozes == n ? .isSelected : [])
+                    }
+                }
+                Text(draft.maxSnoozes == 0 ? "The alarm only has \"I'm up\"."
+                     : "\(AlarmFactory.snoozeMinutes) min each. After the last one, the alarm only has \"I'm up\".")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 0) {
+                Toggle(isOn: $draft.wakeCheck) {
+                    toggleLabel("\"Still up?\" check", "\(WakeCheck.askAfterMinutes) min after \"I'm up\", tap to confirm. No answer and the alarm rings again.")
+                }
+                .padding(18)
+                Divider().padding(.leading, 18)
+                Toggle(isOn: $draft.gentleSound) {
+                    toggleLabel("Gentle sound", "Soft chimes that get louder, instead of the standard alarm.")
+                }
+                .padding(18)
+            }
+            .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+    }
+
+    private var routinePage: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            heading("Already have a sleep routine?", "SleepShift works alongside what's on your iPhone. A couple of things to check:")
+            VStack(alignment: .leading, spacing: 22) {
+                routineItem("alarm", "Health wake-up alarm",
+                            "If Health's sleep schedule has a wake-up alarm, turn it off. Otherwise two alarms will ring.",
+                            button: "Open Health", url: "x-apple-health://")
+                routineItem("moon.fill", "Sleep Focus",
+                            "Keep it. Set it to end around your goal time once, and you won't need to change it. SleepShift's alarms always ring through Focus. In Settings › Focus › Sleep, allow Time Sensitive notifications so \"Still up?\" gets through.",
+                            button: nil, url: nil)
+            }
+            if HealthSleep.isAvailable {
+                Toggle(isOn: Binding(get: { draft.useHealth }, set: { on in
+                    draft.useHealth = on
+                    if on { Task { await HealthSleep.requestAccess() } }
+                })) {
+                    toggleLabel("Use Apple Health sleep", "If you track sleep with Apple Watch or iPhone, SleepShift reads when you woke up to fill in check-ins.")
+                }
+                .padding(18)
+                .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }
+        }
+    }
+
+    private func routineItem(_ icon: String, _ title: String, _ detail: String, button: String?, url: String?) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon).font(.title3).foregroundStyle(ShiftStyle.accent).frame(width: 28)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                if let button, let url, let link = URL(string: url) {
+                    Button(button) { openURL(link) }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.top, 2)
+                }
+            }
+        }
+    }
+
     private var reviewPage: some View {
         let p = plan()
         let finish = p.estimatedFinish(from: .now, currentStep: 1)
         let firstAlarm = p.upcomingMornings(from: .now, currentStep: 1, count: 1, holdStep: true).first?.date ?? .now
-        return VStack(alignment: .leading, spacing: 32) {
-            heading(isEditing ? "Your new plan" : "Your plan", nil)
-            HStack(alignment: .firstTextBaseline) {
-                bigTime(fromMinute)
-                Spacer()
-                Image(systemName: "arrow.right").font(.title2).foregroundStyle(ShiftStyle.accent)
-                Spacer()
-                bigTime(p.targetMinute)
-            }
-            VStack(alignment: .leading, spacing: 18) {
-                fact("calendar", "\(p.totalSteps) mornings, done around \(finish.formatted(.dateTime.month(.wide).day()))")
+        return VStack(alignment: .leading, spacing: 28) {
+            heading(isEditing ? "Your new plan" : "Here's your plan",
+                    "\(p.totalSteps) mornings, \(ShiftPlan.durationText(p.stepMinutes)) at a time.")
+
+            PlanTimeline(plan: p, startLabel: relativeDay(firstAlarm).capitalized, finish: finish)
+
+            VStack(alignment: .leading, spacing: 16) {
                 fact("alarm", "First alarm \(relativeDay(firstAlarm)) at \(firstAlarm.formatted(date: .omitted, time: .shortened))")
-                fact("moon.stars", "\(draft.sleepHours.formatted(.number.precision(.fractionLength(0...1)))) hours of sleep a night")
+                fact("moon.stars", "Bed by \(ShiftPlan.displayDate(p.bedtimeMinute(forStep: 1)).formatted(date: .omitted, time: .shortened)) for \(draft.sleepHours.formatted(.number.precision(.fractionLength(0...1)))) hours")
+                fact("zzz", draft.maxSnoozes == 0 ? "No snoozing" : "Up to \(draft.maxSnoozes) snooze\(draft.maxSnoozes == 1 ? "" : "s")\(draft.wakeCheck ? ", then \"Still up?\"" : "")")
+                if let reason = draft.reason, !isEditing {
+                    fact(reason.icon, "For \(reason.title.lowercased())")
+                }
             }
-            if !isEditing {
-                Text("Next, allow alarms and notifications so SleepShift can wake you.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+
+            Text(draft.requiresCheckIn
+                 ? "Check in after each alarm. A good morning moves you a step closer. A rough one holds your place. No guilt."
+                 : "The plan moves a step every morning. Check-ins are optional.")
+                .font(.subheadline).foregroundStyle(.secondary)
         }
     }
 
@@ -347,6 +427,52 @@ extension GoalDraft {
     init(program: ShiftProgram) {
         self.init(usualWake: program.startWakeTime, targetWake: program.targetWakeTime, sleepHours: program.sleepHours,
                   pace: ShiftPace(rawValue: program.stepMinutes) ?? .steady, reason: program.goalReason,
-                  requiresCheckIn: program.requiresCheckIn, windDownReminder: program.windDownReminder)
+                  requiresCheckIn: program.requiresCheckIn, windDownReminder: program.windDownReminder,
+                  maxSnoozes: program.maxSnoozes, wakeCheck: program.wakeCheck,
+                  gentleSound: program.gentleSound, useHealth: program.useHealth)
+    }
+}
+
+/// The whole shift at a glance: one dot per morning from today's time to the goal.
+private struct PlanTimeline: View {
+    let plan: ShiftPlan
+    let startLabel: String
+    let finish: Date
+
+    var body: some View {
+        let count = plan.totalSteps
+        VStack(spacing: 14) {
+            HStack {
+                time(plan.wakeMinute(forStep: 1), startLabel)
+                Spacer()
+                time(plan.targetMinute, finish.formatted(.dateTime.month(.abbreviated).day()), alignment: .trailing)
+            }
+            GeometryReader { geo in
+                let dot: CGFloat = count > 24 ? 6 : 9
+                ZStack(alignment: .leading) {
+                    Capsule().fill(ShiftStyle.accent.opacity(0.18)).frame(height: 3)
+                    ForEach(0..<count, id: \.self) { i in
+                        let x = count == 1 ? 0 : CGFloat(i) / CGFloat(count - 1) * (geo.size.width - dot)
+                        Circle()
+                            .fill(i == 0 || i == count - 1 ? ShiftStyle.accent : ShiftStyle.accent.opacity(0.45))
+                            .frame(width: i == count - 1 ? dot + 5 : dot, height: i == count - 1 ? dot + 5 : dot)
+                            .offset(x: i == count - 1 ? x - 2.5 : x)
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 20)
+        }
+        .padding(20)
+        .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func time(_ minute: Int, _ caption: String, alignment: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(ShiftPlan.displayDate(minute), style: .time)
+                .font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit()
+            Text(caption).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

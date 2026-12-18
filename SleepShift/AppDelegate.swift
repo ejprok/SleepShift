@@ -21,6 +21,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        WakeCheck.registerCategory()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: AppDelegate.bgTaskID, using: nil) { task in
             guard let refreshTask = task as? BGAppRefreshTask else { return }
             Task {
@@ -43,7 +44,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     // MARK: Notifications
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.content.userInfo["action"] as? String == "checkIn" {
+        let info = response.notification.request.content.userInfo
+        if info["action"] as? String == "stillUp", let raw = info["morningID"] as? String, let id = UUID(uuidString: raw) {
+            switch response.actionIdentifier {
+            case WakeCheck.confirmAction:
+                WakeCheck.confirm(morningID: id)
+            case UNNotificationDefaultActionIdentifier:
+                // Opening the notification proves you're up too; go straight to the check-in.
+                WakeCheck.confirm(morningID: id)
+                await SleepShiftManager.shared.refresh()
+                SleepShiftManager.shared.checkInRequested = true
+            default: break
+            }
+            return
+        }
+        if info["action"] as? String == "checkIn" {
             await SleepShiftManager.shared.refresh()
             SleepShiftManager.shared.checkInRequested = true
         }

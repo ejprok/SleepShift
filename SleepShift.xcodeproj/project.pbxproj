@@ -92,17 +92,17 @@
 			path = SleepShiftUITests;
 			sourceTree = "<group>";
 		};
-		0A5E00000000000000000003 /* Shared */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Shared;
-			sourceTree = "<group>";
-		};
 		0A5E00000000000000000002 /* SleepShiftWidgets */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				0A5E0000000000000000000F /* Exceptions for "SleepShiftWidgets" folder in "SleepShiftWidgets" target */,
 			);
 			path = SleepShiftWidgets;
+			sourceTree = "<group>";
+		};
+		0A5E00000000000000000003 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -274,9 +274,6 @@
 					04E3FC532EB1B734008FD72A = {
 						CreatedOnToolsVersion = 26.0;
 					};
-					0A5E00000000000000000004 = {
-						CreatedOnToolsVersion = 26.0;
-					};
 					04E3FC692EB1B735008FD72A = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = 04E3FC532EB1B734008FD72A;
@@ -284,6 +281,9 @@
 					04E3FC732EB1B735008FD72A = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = 04E3FC532EB1B734008FD72A;
+					};
+					0A5E00000000000000000004 = {
+						CreatedOnToolsVersion = 26.0;
 					};
 				};
 			};

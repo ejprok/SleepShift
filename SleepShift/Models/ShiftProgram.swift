@@ -21,6 +21,13 @@ class ShiftProgram {
     var isPaused: Bool = false
     var completedAt: Date? = nil
     var consecutiveMisses: Int = 0
+    /// How many snoozes each morning allows (0 hides the Snooze button).
+    var maxSnoozes: Int = 2
+    /// Ask "Still up?" a few minutes after "I'm up", and ring again if there's no answer.
+    var wakeCheck: Bool = true
+    var gentleSound: Bool = true
+    /// Read sleep data from Apple Health to help fill in check-ins.
+    var useHealth: Bool = false
 
     init(startWakeTime: Date, targetWakeTime: Date, startDate: Date = .now) {
         self.startWakeTime = startWakeTime

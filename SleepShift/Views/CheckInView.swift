@@ -42,7 +42,11 @@ struct CheckInView: View {
             }
         }
         .tint(ShiftStyle.accent)
-        .onAppear { outcome = manager.suggestedOutcome(for: morning) }
+        .task {
+            outcome = manager.suggestedOutcome(for: morning)
+            await manager.loadHealth(for: morning)
+            outcome = manager.suggestedOutcome(for: morning)
+        }
         .sensoryFeedback(.success, trigger: feedback)
     }
 
@@ -51,6 +55,22 @@ struct CheckInView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Did you get up?").font(.largeTitle.bold())
                 Text(alarmSummary).foregroundStyle(.secondary)
+            }
+
+            if !evidence.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(evidence, id: \.text) { item in
+                        Label {
+                            Text(item.text)
+                        } icon: {
+                            Image(systemName: item.icon).foregroundStyle(ShiftStyle.accent)
+                        }
+                        .font(.subheadline)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
 
             VStack(spacing: 10) {
@@ -93,6 +113,13 @@ struct CheckInView: View {
                 .padding(.top, 80)
             Text(outcome == .onTime ? "Nice work" : "Got it").font(.largeTitle.bold())
             Text(message).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if outcome != .missed && outcome != .rest {
+                Label("Get some daylight in the next hour. It helps your body clock move.", systemImage: "sun.horizon")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .padding(14)
+                    .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.top, 8)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -104,6 +131,26 @@ struct CheckInView: View {
             withAnimation(.snappy) { feedback = message }
             saving = false
         }
+    }
+
+    /// What SleepShift noticed on its own, so the check-in is mostly a confirmation.
+    private var evidence: [(icon: String, text: String)] {
+        let act = manager.activity(for: morning)
+        var items: [(icon: String, text: String)] = []
+        if act.confirmedUp == true {
+            items.append(("checkmark.circle", "You answered \"Still up?\""))
+        } else if act.recheckRang == true {
+            items.append(("alarm.waves.left.and.right", "\"Still up?\" went unanswered, so the alarm rang again"))
+        }
+        if let health = manager.health(for: morning) {
+            if let woke = health.wokeAt {
+                items.append(("heart.fill", "Apple Health: woke at \(woke.formatted(date: .omitted, time: .shortened)) after \(ShiftPlan.durationText(Int(health.asleep / 60))) asleep"))
+            }
+            if health.wentBackToSleep {
+                items.append(("moon.zzz", "Apple Health shows more sleep after the alarm"))
+            }
+        }
+        return items
     }
 
     private var alarmSummary: String {

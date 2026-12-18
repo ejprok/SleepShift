@@ -13,6 +13,36 @@ struct QueuedAlarm: Codable, Hashable, Identifiable {
 struct AlarmActivity: Codable, Hashable {
     var stoppedAt: Date?
     var snoozeCount: Int = 0
+    // Optional so activity saved by older versions still decodes.
+    /// The "Still up?" backup alarm scheduled after "I'm up".
+    var recheckAlarmID: UUID?
+    /// True once you answered "Still up?" with "I'm up".
+    var confirmedUp: Bool?
+    /// True if nobody answered and the backup alarm had to ring.
+    var recheckRang: Bool?
+}
+
+/// Alarm preferences the alarm buttons need while the app isn't running.
+enum AlarmPrefs {
+    private static let defaults = UserDefaults.standard
+    static var maxSnoozes: Int { defaults.object(forKey: "sleepshift.maxSnoozes") as? Int ?? 2 }
+    static var wakeCheck: Bool { defaults.object(forKey: "sleepshift.wakeCheck") as? Bool ?? true }
+    static var gentleSound: Bool { defaults.object(forKey: "sleepshift.gentleSound") as? Bool ?? true }
+
+    static func update(from program: ShiftProgram) {
+        defaults.set(program.maxSnoozes, forKey: "sleepshift.maxSnoozes")
+        defaults.set(program.wakeCheck, forKey: "sleepshift.wakeCheck")
+        defaults.set(program.gentleSound, forKey: "sleepshift.gentleSound")
+    }
+}
+
+extension ShiftProgram {
+    func applyAlarmPrefs(_ draft: GoalDraft) {
+        maxSnoozes = draft.maxSnoozes
+        wakeCheck = draft.wakeCheck
+        gentleSound = draft.gentleSound
+        useHealth = draft.useHealth
+    }
 }
 
 /// Small UserDefaults-backed store shared by the app and the alarm button intents.
@@ -51,6 +81,14 @@ enum AlarmLog {
         activity = all
     }
 
+    static func update(morningID id: UUID, _ change: (inout AlarmActivity) -> Void) {
+        var all = activity
+        var entry = all[id] ?? AlarmActivity()
+        change(&entry)
+        all[id] = entry
+        activity = all
+    }
+
     static func recordSnooze(alarmID: UUID, snoozeAlarmID: UUID) {
         let id = morningID(for: alarmID)
         var all = activity
@@ -60,6 +98,13 @@ enum AlarmLog {
         activity = all
         var parents = snoozeParents
         parents[snoozeAlarmID] = id
+        snoozeParents = parents
+    }
+
+    /// Treat another alarm (snooze, wake check) as part of a morning.
+    static func link(alarmID: UUID, to morningID: UUID) {
+        var parents = snoozeParents
+        parents[alarmID] = morningID
         snoozeParents = parents
     }
 

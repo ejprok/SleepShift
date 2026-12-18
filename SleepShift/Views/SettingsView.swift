@@ -20,6 +20,8 @@ struct SettingsView: View {
     }
     private var hasChanges: Bool {
         goalChanged || draft.requiresCheckIn != original.requiresCheckIn || draft.windDownReminder != original.windDownReminder
+            || draft.maxSnoozes != original.maxSnoozes || draft.wakeCheck != original.wakeCheck
+            || draft.gentleSound != original.gentleSound || draft.useHealth != original.useHealth
     }
 
     var body: some View {
@@ -35,9 +37,32 @@ struct SettingsView: View {
                         if goalChanged { Text("Your new plan starts when you save.") }
                     }
 
-                    Section("Mornings") {
+                    Section {
+                        Picker("Snoozes", selection: $draft.maxSnoozes) {
+                            Text("None").tag(0)
+                            ForEach(1...3, id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        Toggle("\"Still up?\" check", isOn: $draft.wakeCheck)
+                        Toggle("Gentle sound", isOn: $draft.gentleSound)
+                    } header: {
+                        Text("Alarm")
+                    } footer: {
+                        Text("\"Still up?\" asks you to confirm \(WakeCheck.askAfterMinutes) min after \"I'm up\", and rings again if you don't.")
+                    }
+
+                    Section {
                         Toggle("Wait for my check-in", isOn: $draft.requiresCheckIn)
                         Toggle("Bedtime reminder", isOn: $draft.windDownReminder)
+                        if HealthSleep.isAvailable {
+                            Toggle("Use Apple Health sleep", isOn: Binding(get: { draft.useHealth }, set: { on in
+                                draft.useHealth = on
+                                if on { Task { await HealthSleep.requestAccess() } }
+                            }))
+                        }
+                    } header: {
+                        Text("Mornings")
+                    } footer: {
+                        if draft.useHealth { Text("Check-ins show when Apple Health says you woke up. Needs sleep tracking on Apple Watch or iPhone.") }
                     }
 
                     if manager.alarmAccess != .allowed {

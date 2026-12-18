@@ -15,6 +15,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSHealthShareUsageDescription</key>
+	<string>SleepShift reads when you fell asleep and woke up to fill in your morning check-ins.</string>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<key>CFBundleDisplayName</key>

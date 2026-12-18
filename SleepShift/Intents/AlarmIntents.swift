@@ -17,6 +17,7 @@ struct StopAlarmIntent: LiveActivityIntent {
         if let id = UUID(uuidString: alarmID) {
             AlarmLog.recordStop(alarmID: id)
             try? AlarmManager.shared.stop(id: id)
+            await WakeCheck.alarmStopped(id)
         }
         return .result()
     }
@@ -37,8 +38,11 @@ struct SnoozeAlarmIntent: LiveActivityIntent {
         try? AlarmManager.shared.stop(id: id)
         let snoozeID = UUID()
         AlarmLog.recordSnooze(alarmID: id, snoozeAlarmID: snoozeID)
+        let used = AlarmLog.activity[AlarmLog.morningID(for: id)]?.snoozeCount ?? 0
+        let left = AlarmPrefs.maxSnoozes - used
         let fireDate = Date.now.addingTimeInterval(Double(AlarmFactory.snoozeMinutes * 60))
-        let config = AlarmFactory.configuration(id: snoozeID, date: fireDate, title: "Snoozed — time to get up")
+        let title = left > 0 ? "Snoozed. Time to get up" : "No more snoozes. Time to get up"
+        let config = AlarmFactory.configuration(id: snoozeID, date: fireDate, title: title, allowSnooze: left > 0)
         _ = try? await AlarmManager.shared.schedule(id: snoozeID, configuration: config)
         return .result()
     }
