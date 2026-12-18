@@ -1,0 +1,118 @@
+import SwiftUI
+
+/// The morning check-in: did you get up, and how rested do you feel?
+struct CheckInView: View {
+    let manager: SleepShiftManager
+    let morning: QueuedAlarm
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var outcome: WakeOutcome = .onTime
+    @State private var rested = 0
+    @State private var saving = false
+    @State private var feedback: String?
+
+    private let choices: [WakeOutcome] = [.onTime, .late, .missed, .rest]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    Group {
+                        if let feedback { done(feedback) } else { form }
+                    }
+                    .padding(.horizontal, 24).padding(.top, 8)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+
+                Group {
+                    if feedback != nil {
+                        PrimaryButton("Done") { dismiss() }
+                    } else {
+                        PrimaryButton("Save", isBusy: saving) { save() }
+                            .accessibilityIdentifier("checkin.save")
+                    }
+                }
+                .padding(.horizontal, 24).padding(.bottom, 12)
+            }
+            .background(ShiftStyle.background.ignoresSafeArea())
+            .toolbar {
+                if feedback == nil {
+                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                }
+            }
+        }
+        .tint(ShiftStyle.accent)
+        .onAppear { outcome = manager.suggestedOutcome(for: morning) }
+        .sensoryFeedback(.success, trigger: feedback)
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Did you get up?").font(.largeTitle.bold())
+                Text(alarmSummary).foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 10) {
+                ForEach(choices) { choice in
+                    ChoiceRow(icon: choice.icon, title: choice.title, isSelected: outcome == choice) {
+                        withAnimation(.snappy) { outcome = choice }
+                    }
+                }
+            }
+
+            if outcome != .missed {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("How do you feel?").font(.headline)
+                    HStack(spacing: 8) {
+                        ForEach(1...5, id: \.self) { score in
+                            Button { rested = rested == score ? 0 : score } label: {
+                                Text(RestedScale.labels[score - 1])
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                                    .foregroundStyle(rested == score ? ShiftStyle.accent : .primary)
+                                    .background(rested == score ? ShiftStyle.accent.opacity(0.15) : ShiftStyle.surface,
+                                                in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(rested == score ? .isSelected : [])
+                        }
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func done(_ message: String) -> some View {
+        VStack(spacing: 20) {
+            Image(systemName: outcome == .onTime ? "sun.max.fill" : "checkmark.circle.fill")
+                .font(.system(size: 64)).foregroundStyle(ShiftStyle.accent)
+                .symbolEffect(.bounce, value: feedback)
+                .padding(.top, 80)
+            Text(outcome == .onTime ? "Nice work" : "Got it").font(.largeTitle.bold())
+            Text(message).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func save() {
+        saving = true
+        Task {
+            let message = await manager.checkIn(morning, outcome: outcome, rested: outcome == .missed ? 0 : rested)
+            withAnimation(.snappy) { feedback = message }
+            saving = false
+        }
+    }
+
+    private var alarmSummary: String {
+        let act = manager.activity(for: morning)
+        var text = "Alarm at \(morning.date.formatted(date: .omitted, time: .shortened))"
+        if let stopped = act.stoppedAt {
+            text += " · up at \(stopped.formatted(date: .omitted, time: .shortened))"
+        }
+        if act.snoozeCount > 0 { text += " · snoozed \(act.snoozeCount)×" }
+        return text
+    }
+}

@@ -34,10 +34,24 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         self.window = window
         self.appCoordinator = appCoordinator
+        handle(connectionOptions.urlContexts)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        handle(URLContexts)
+    }
+
+    /// `sleepshift://checkin` (from the widget) opens the morning check-in.
+    private func handle(_ contexts: Set<UIOpenURLContext>) {
+        guard contexts.contains(where: { $0.url.scheme == "sleepshift" && $0.url.host == "checkin" }) else { return }
+        Task {
+            await SleepShiftManager.shared.refresh()
+            SleepShiftManager.shared.checkInRequested = true
+        }
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        Task { await SleepShiftManager.shared.handleForeground() }
+        Task { await SleepShiftManager.shared.refresh() }
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {}

@@ -1,109 +1,211 @@
 import SwiftUI
 import SwiftData
 
+/// One focus: your next alarm. A check-in prompt when one is due, and a quiet progress line.
 struct HomeView: View {
     var manager: SleepShiftManager
     var onShowHistory: () -> Void
+    var onStartOver: () -> Void
+
     @Query(sort: \WakeAttempt.scheduledTime, order: .reverse) private var attempts: [WakeAttempt]
-    @State private var scheduling = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var checkInMorning: QueuedAlarm?
+    @State private var showSettings = false
+    @State private var retrying = false
     #if DEBUG
     @State private var showDevSettings = false
     #endif
-    private var recentAttempts: [WakeAttempt] { Array(attempts.prefix(7)) }
+
+    private var programAttempts: [WakeAttempt] {
+        guard let program = manager.activeProgram else { return [] }
+        return attempts.filter { $0.program?.persistentModelID == program.persistentModelID }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(spacing: 28) {
                 if let program = manager.activeProgram {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("YOUR MORNING, IN MOTION").font(.caption.weight(.bold)).tracking(2).foregroundStyle(ShiftStyle.accent)
-                        Text("A little earlier.\nA little closer.").font(.system(.largeTitle, design: .serif).weight(.medium))
-                    }
-                    alarmCard(program)
-                    journeyCard(program)
-                    if recentAttempts.isEmpty {
-                        ShiftCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label("One morning at a time", systemImage: "leaf").font(.headline).foregroundStyle(ShiftStyle.accent)
-                                Text("Your wake-up history will appear here after your first alarm.").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    } else {
-                        HStack { Text("Recent mornings").font(.title3.weight(.semibold)); Spacer(); Button("See all", action: onShowHistory) }
-                        ShiftCard {
-                            VStack(spacing: 0) {
-                                ForEach(recentAttempts) { attempt in
-                                    WakeAttemptRowView(attempt: attempt)
-                                    if attempt.id != recentAttempts.last?.id { Divider() }
-                                }
-                            }
-                        }
-                    }
+                    if let pending = manager.pendingCheckIn { checkInPrompt(pending) }
+                    hero(program)
+                    if let problem = alarmProblem, !program.isPaused { problemBanner(problem) }
+                    journey(program)
+                    if !program.isPaused { nextFew }
                 } else {
-                    ContentUnavailableView("No active shift", systemImage: "sunrise")
+                    ContentUnavailableView {
+                        Label("No active shift", systemImage: "sunrise")
+                    } actions: {
+                        PrimaryButton("Set up a shift", action: onStartOver).frame(maxWidth: 260)
+                    }
+                    .padding(.top, 120)
                 }
-            }.padding(24)
-        }.background(ShiftStyle.background.ignoresSafeArea()).tint(ShiftStyle.accent)
-        .navigationTitle("SleepShift").navigationBarTitleDisplayMode(.inline)
+            }
+            .padding(.horizontal, 24).padding(.bottom, 32)
+        }
+        .background(ShiftStyle.dawn.ignoresSafeArea())
+        .background(ShiftStyle.background.ignoresSafeArea())
+        .tint(ShiftStyle.accent)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button(action: onShowHistory) { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("Wake-up history")
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("History", systemImage: "clock.arrow.circlepath", action: onShowHistory)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Settings", systemImage: "gearshape") { showSettings = true }
             }
             #if DEBUG
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button { showDevSettings = true } label: { Image(systemName: "hammer") }.accessibilityLabel("Developer settings")
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Developer settings", systemImage: "hammer") { showDevSettings = true }
             }
             #endif
         }
         .task { await manager.observeAlarms() }
+        .task { await manager.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await manager.refresh() } }
+        }
+        .onChange(of: manager.checkInRequested, initial: true) { _, requested in
+            guard requested else { return }
+            manager.checkInRequested = false
+            checkInMorning = manager.pendingCheckIn
+        }
+        .sheet(item: $checkInMorning) { morning in
+            CheckInView(manager: manager, morning: morning)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(manager: manager, onStartOver: {
+                showSettings = false
+                onStartOver()
+            })
+        }
         #if DEBUG
         .sheet(isPresented: $showDevSettings) { DevSettingsView(manager: manager) }
         #endif
     }
-    private func alarmCard(_ program: ShiftProgram) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Label("Planned wake-up · Step \(program.currentDay)", systemImage: "sunrise.fill").font(.subheadline.weight(.medium)).foregroundStyle(ShiftStyle.accent)
-            Text(manager.wakeTime(forDay: program.currentDay, program: program), style: .time)
-                .font(.system(.largeTitle, design: .rounded).weight(.light))
-            Label(manager.activeAlarmID == nil ? "Alarm not scheduled" : "Alarm scheduled", systemImage: manager.activeAlarmID == nil ? "bell.slash" : "checkmark.circle.fill")
-                .font(.subheadline.weight(.medium)).foregroundStyle(ShiftStyle.accent)
-            #if DEBUG
-            if manager.isDevMode {
-                Text("Developer mode: test alarms use the short interval in developer settings.").font(.footnote).foregroundStyle(.secondary)
-            }
-            #endif
-            if let error = manager.lastScheduleError {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote)
-            }
-            if manager.activeAlarmID == nil || manager.lastScheduleError != nil {
-                Button {
-                    scheduling = true
-                    Task { await manager.scheduleNextAlarm(forDay: program.currentDay); scheduling = false }
-                } label: { Text(scheduling ? "Scheduling…" : "Schedule alarm") }
-                    .buttonStyle(ShiftPrimaryButton()).disabled(scheduling)
-            }
-        }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-            .background(ShiftStyle.dawn, in: RoundedRectangle(cornerRadius: 32))
+
+    private var alarmProblem: String? {
+        manager.alarmAccess == .denied
+            ? "Alarms are off for SleepShift, so nothing will ring."
+            : manager.lastScheduleError
     }
-    private func journeyCard(_ program: ShiftProgram) -> some View {
-        ShiftCard {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack { Text("Your shift").font(.title3.weight(.semibold)); Spacer(); Text("\(program.currentDay) / \(program.totalDays)").foregroundStyle(.secondary) }
-                ProgressView(value: Double(max(0, program.currentDay - 1)), total: Double(max(1, program.totalDays - 1)))
-                    .tint(ShiftStyle.accent).accessibilityLabel("Wake-time shift progress")
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 6) { Text("STARTED AT").font(.caption2.weight(.bold)); Text(program.startWakeTime, style: .time).font(.headline) }
-                    Spacer()
-                    Image(systemName: "arrow.right").foregroundStyle(ShiftStyle.accent).accessibilityHidden(true)
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 6) { Text("HEADING TO").font(.caption2.weight(.bold)); Text(program.targetWakeTime, style: .time).font(.headline) }
+
+    // MARK: - Sections
+
+    private func checkInPrompt(_ morning: QueuedAlarm) -> some View {
+        Button { checkInMorning = morning } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "sun.horizon.fill").font(.title2).foregroundStyle(ShiftStyle.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("How did this morning go?").font(.headline).foregroundStyle(.primary)
+                    Text("Tap to check in").font(.subheadline).foregroundStyle(.secondary)
                 }
-                if program.currentDay < program.totalDays {
-                    Divider()
-                    HStack { Text("Next step").foregroundStyle(.secondary); Spacer(); Text(manager.wakeTime(forDay: program.currentDay + 1, program: program), style: .time).fontWeight(.semibold) }.font(.subheadline)
-                }
-                let streak = manager.currentStreak(attempts: Array(attempts))
-                if streak > 0 { Label("\(streak) successful wake-ups in a row", systemImage: "sparkles").font(.footnote).foregroundStyle(ShiftStyle.accent) }
+                Spacer()
+                Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(18)
+            .glassEffect(.regular.tint(ShiftStyle.accent.opacity(0.18)).interactive(), in: .rect(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.checkIn")
+        .padding(.top, 8)
+    }
+
+    private func hero(_ program: ShiftProgram) -> some View {
+        let next = manager.upcoming.first
+        return VStack(spacing: 6) {
+            if program.isPaused {
+                Text("Paused").font(.title3.weight(.medium)).foregroundStyle(.secondary)
+                Text("Your alarms are off.").font(.title2.weight(.semibold))
+                PrimaryButton("Resume") { Task { await manager.setPaused(false) } }
+                    .frame(maxWidth: 220).padding(.top, 16)
+            } else if let next {
+                Text(relativeDay(next.date)).font(.title3.weight(.medium)).foregroundStyle(.secondary)
+                Text(next.date, style: .time)
+                    .font(.system(size: 76, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.6).lineLimit(1)
+                    .accessibilityLabel("Next alarm \(relativeDay(next.date)) at \(next.date.formatted(date: .omitted, time: .shortened))")
+                let bedtime = next.date.addingTimeInterval(-Double(program.plan.sleepMinutes * 60))
+                Label("Bed by \(bedtime.formatted(date: .omitted, time: .shortened))", systemImage: "moon.stars")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text("No alarm set yet").font(.title2.weight(.semibold))
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, manager.pendingCheckIn == nil ? 48 : 16)
+    }
+
+    private func problemBanner(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if manager.alarmAccess == .denied {
+                PrimaryButton("Turn on alarms") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            } else {
+                PrimaryButton("Try again", isBusy: retrying) {
+                    retrying = true
+                    Task { await manager.requestPermissions(); await manager.rebuildSchedule(); retrying = false }
+                }
+            }
+        }
+        .padding(18)
+        .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func journey(_ program: ShiftProgram) -> some View {
+        let plan = program.plan
+        let done = program.completedAt != nil
+        let progress = done ? 1 : Double(program.currentStep - 1) / Double(max(1, program.totalDays))
+        let streak = manager.currentStreak(attempts: programAttempts)
+        return VStack(spacing: 12) {
+            HStack {
+                Text(done ? "Goal reached" : "Day \(program.currentStep) of \(program.totalDays)")
+                    .font(.headline)
+                Spacer()
+                if streak > 0 {
+                    Label("\(streak)", systemImage: "flame.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(ShiftStyle.accent)
+                        .accessibilityLabel("\(streak) day streak")
+                }
+            }
+            ProgressView(value: progress).tint(ShiftStyle.accent)
+            HStack {
+                Text(ShiftPlan.displayDate(plan.startMinute), style: .time)
+                Spacer()
+                Text(ShiftPlan.displayDate(plan.targetMinute), style: .time).fontWeight(.semibold)
+            }
+            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .padding(20)
+        .background(ShiftStyle.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    @ViewBuilder private var nextFew: some View {
+        let later = Array(manager.upcoming.dropFirst().prefix(3))
+        if !later.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("After that").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .textCase(.uppercase).padding(.bottom, 6)
+                ForEach(later) { item in
+                    HStack {
+                        Text(item.date, format: .dateTime.weekday(.wide))
+                        Spacer()
+                        Text(item.date, style: .time).monospacedDigit()
+                    }
+                    .font(.body).foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func relativeDay(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInTomorrow(date) { return "Tomorrow" }
+        return date.formatted(.dateTime.weekday(.wide))
     }
 }

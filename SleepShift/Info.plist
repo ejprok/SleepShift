@@ -3,7 +3,18 @@
 <plist version="1.0">
 <dict>
 	<key>NSAlarmKitUsageDescription</key>
-	<string>Need to be able schedule alarms</string>
+	<string>SleepShift sets a wake-up alarm each morning, a few minutes closer to your goal time.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.prokopik.SleepShift</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sleepshift</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>SleepShift</string>
 	<key>CFBundleName</key>

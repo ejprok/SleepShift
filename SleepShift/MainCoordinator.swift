@@ -21,45 +21,37 @@ class MainCoordinator: Coordinator {
     }
 
     func start() {
-        let manager = SleepShiftManager.shared
-        if manager.activeProgram != nil {
+        if SleepShiftManager.shared.activeProgram != nil {
             showHome()
         } else {
-            showOnboarding()
+            showOnboarding(animated: false)
         }
     }
 
     // MARK: - Onboarding
 
-    func showOnboarding() {
-        let view = OnboardingView { [weak self] startTime, targetTime in
+    func showOnboarding(animated: Bool = true) {
+        let view = GoalFlowView(mode: .onboarding) { [weak self] draft in
             Task { @MainActor in
-                await self?.handleProgramStart(startTime: startTime, targetTime: targetTime)
+                await SleepShiftManager.shared.startProgram(draft)
+                self?.showHome()
             }
         }
-        navigationController.setViewControllers([UIHostingController(rootView: view)], animated: false)
-    }
-
-    @MainActor
-    private func handleProgramStart(startTime: Date, targetTime: Date) async {
-        let context = modelContainer.mainContext
-        let program = ShiftProgram(startWakeTime: startTime, targetWakeTime: targetTime)
-        context.insert(program)
-        try? context.save()
-        SleepShiftManager.shared.activateProgram(program)
-        await SleepShiftManager.shared.requestAuthorization()
-        await SleepShiftManager.shared.scheduleNextAlarm(forDay: 1)
-        showHome()
+        navigationController.setNavigationBarHidden(true, animated: false)
+        navigationController.setViewControllers([UIHostingController(rootView: view)], animated: animated)
     }
 
     // MARK: - Home
 
     func showHome() {
-        let view = HomeView(manager: SleepShiftManager.shared, onShowHistory: { [weak self] in
-            self?.showHistory()
-        })
+        let view = HomeView(
+            manager: SleepShiftManager.shared,
+            onShowHistory: { [weak self] in self?.showHistory() },
+            onStartOver: { [weak self] in self?.showOnboarding() }
+        )
         .modelContainer(modelContainer)
 
+        navigationController.setNavigationBarHidden(false, animated: false)
         navigationController.setViewControllers([UIHostingController(rootView: view)], animated: true)
     }
 
@@ -72,4 +64,3 @@ class MainCoordinator: Coordinator {
         navigationController.pushViewController(UIHostingController(rootView: view), animated: true)
     }
 }
-

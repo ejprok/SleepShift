@@ -5,14 +5,22 @@ import Foundation
 class ShiftProgram {
     var startWakeTime: Date
     var targetWakeTime: Date
+    /// Earliest day the first alarm may ring.
     var startDate: Date
+    /// The step (1-based) the next morning uses. Name kept for store compatibility.
     var currentDay: Int
     var isActive: Bool
 
-    var totalDays: Int {
-        let totalMinutes = abs(Calendar.current.dateComponents([.minute], from: targetWakeTime, to: startWakeTime).minute ?? 0)
-        return max(1, Int(ceil(Double(totalMinutes) / 6.5)))
-    }
+    // Goals and preferences (defaults let older stores migrate automatically).
+    var stepMinutes: Int = 10
+    var sleepHours: Double = 8
+    var goalReasonRaw: String = ""
+    /// When true the plan only moves forward after a confirmed on-time wake-up.
+    var requiresCheckIn: Bool = true
+    var windDownReminder: Bool = true
+    var isPaused: Bool = false
+    var completedAt: Date? = nil
+    var consecutiveMisses: Int = 0
 
     init(startWakeTime: Date, targetWakeTime: Date, startDate: Date = .now) {
         self.startWakeTime = startWakeTime
@@ -21,4 +29,23 @@ class ShiftProgram {
         self.currentDay = 1
         self.isActive = false
     }
+
+    var currentStep: Int {
+        get { min(max(currentDay, 1), totalDays) }
+        set { currentDay = min(max(newValue, 1), totalDays) }
+    }
+
+    var plan: ShiftPlan {
+        ShiftPlan(startMinute: ShiftPlan.minute(of: startWakeTime),
+                  targetMinute: ShiftPlan.minute(of: targetWakeTime),
+                  stepMinutes: stepMinutes,
+                  sleepMinutes: Int(sleepHours * 60))
+    }
+
+    var totalDays: Int { plan.totalSteps }
+
+    var goalReason: GoalReason? { GoalReason(rawValue: goalReasonRaw) }
+
+    /// True once the current step is the target itself.
+    var isAtTarget: Bool { currentStep >= totalDays }
 }

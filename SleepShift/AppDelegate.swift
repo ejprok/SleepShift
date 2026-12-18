@@ -8,9 +8,10 @@
 import UIKit
 import SwiftData
 import BackgroundTasks
+import UserNotifications
 
 @main
-class AppDelegate: UIResponder, UIApplicationDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     static let bgTaskID = "com.prokopik.sleepshift.refresh"
 
@@ -19,10 +20,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
         BGTaskScheduler.shared.register(forTaskWithIdentifier: AppDelegate.bgTaskID, using: nil) { task in
             guard let refreshTask = task as? BGAppRefreshTask else { return }
             Task {
-                await SleepShiftManager.shared.handleForeground()
+                await SleepShiftManager.shared.refresh()
                 refreshTask.setTaskCompleted(success: true)
             }
             AppDelegate.scheduleBackgroundRefresh()
@@ -36,6 +38,19 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // iOS schedules at its discretion; earliest wakeup is ~1 hour from now
         request.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
         try? BGTaskScheduler.shared.submit(request)
+    }
+
+    // MARK: Notifications
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.content.userInfo["action"] as? String == "checkIn" {
+            await SleepShiftManager.shared.refresh()
+            SleepShiftManager.shared.checkInRequested = true
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 
     // MARK: UISceneSession Lifecycle
